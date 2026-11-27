@@ -13,5 +13,6 @@ Mở `http://localhost:5173`, sau đó nhấn **Kết nối Gmail**.
 Trong Google Cloud Console, OAuth client cần cho phép JavaScript origin:
 
 - `http://localhost:5173`
+- `https://phongmythuan-2026.github.io`
 
 Ứng dụng yêu cầu quyền Gmail sửa đổi thư để hiển thị, tìm kiếm, gắn sao, đánh dấu đã đọc, chuyển thư vào thùng rác và gửi thư.
