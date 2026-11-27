@@ -165,6 +165,14 @@ function updateSummary(visible, unreadCount) {
   }
 }
 
+function updateProfile(name, email) {
+  document.getElementById("profileName").textContent = name;
+  document.getElementById("profileEmail").textContent = email;
+  document.getElementById("accountAvatar").textContent = name && name !== "Chưa đăng nhập"
+    ? initials(name)
+    : email.slice(0, 2).toUpperCase();
+}
+
 function updateSelection(visible) {
   const visibleIds = visible.map(email => email.id);
   const checkedCount = visibleIds.filter(id => selectedIds.has(id)).length;
@@ -258,7 +266,13 @@ async function loadGmailEmails() {
       gmailRequest("/users/me/profile"),
       gmailRequest(`/users/me/messages?${params}`)
     ]);
-    document.getElementById("profileEmail").textContent = profile.emailAddress;
+    const currentName = document.getElementById("profileName").textContent;
+    updateProfile(
+      currentName === "Chưa đăng nhập" || currentName === "Đang đăng nhập..."
+        ? profile.emailAddress.split("@")[0]
+        : currentName,
+      profile.emailAddress
+    );
     const messageRefs = list.messages || [];
     const results = await Promise.all(messageRefs.map(ref =>
       gmailRequest(`/users/me/messages/${ref.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`)
@@ -407,6 +421,19 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape") composeModal.hidden = true;
 });
 
+async function loadGoogleIdentity(sessionToken) {
+  const response = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+    headers: { Authorization: `Bearer ${sessionToken}` }
+  });
+  if (!response.ok) throw new Error(`Không lấy được tên tài khoản (${response.status})`);
+  const identity = await response.json();
+  if (accessToken !== sessionToken) return null;
+
+  const email = identity.email || document.getElementById("profileEmail").textContent;
+  updateProfile(identity.name || email.split("@")[0], email);
+  return identity;
+}
+
 function initializeGmailOAuth() {
   if (!window.google?.accounts?.oauth2) {
     setTimeout(initializeGmailOAuth, 300);
@@ -414,7 +441,7 @@ function initializeGmailOAuth() {
   }
   tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: window.MAILHUB_CONFIG.clientId,
-    scope: "https://www.googleapis.com/auth/gmail.modify",
+    scope: "openid email profile https://www.googleapis.com/auth/gmail.modify",
     callback: async response => {
       if (response.error) {
         showToast(response.error);
@@ -422,20 +449,53 @@ function initializeGmailOAuth() {
       }
       accessToken = response.access_token;
       realGmailMode = true;
-      document.getElementById("connectButton").textContent = "Đã kết nối";
-      document.getElementById("connectButton").classList.add("connected");
-      if (await loadGmailEmails()) showToast("Đã kết nối Gmail");
+      const connectButton = document.getElementById("connectButton");
+      connectButton.textContent = "Đăng xuất";
+      connectButton.classList.add("connected");
+      updateProfile("Đang đăng nhập...", "Đang tải tài khoản...");
+      const sessionToken = accessToken;
+
+      const [loaded, identity] = await Promise.all([
+        loadGmailEmails(),
+        loadGoogleIdentity(sessionToken).catch(error => {
+          console.error(error);
+          return null;
+        })
+      ]);
+      if (accessToken !== sessionToken) return;
+      if (loaded) {
+        showToast(identity ? "Đã đăng nhập Gmail" : "Đã tải thư; không lấy được tên hồ sơ Google");
+      }
     }
   });
 }
 
 document.getElementById("connectButton").addEventListener("click", () => {
-  if (!tokenClient) {
-    initializeGmailOAuth();
-    setTimeout(() => tokenClient?.requestAccessToken({ prompt: "consent" }), 400);
+  if (accessToken) {
+    const token = accessToken;
+    accessToken = null;
+    realGmailMode = false;
+    gmailLoading = false;
+    gmailLoadError = "";
+    emails = [];
+    selectedIds.clear();
+    localStorage.removeItem("mailhub-emails");
+    searchInput.value = "";
+    searchQuery = "";
+    updateProfile("Chưa đăng nhập", "Chưa kết nối");
+    const connectButton = document.getElementById("connectButton");
+    connectButton.textContent = "Đăng nhập Gmail";
+    connectButton.classList.remove("connected");
+    render();
+    google.accounts.oauth2.revoke(token, () => {});
+    showToast("Đã đăng xuất Gmail");
     return;
   }
-  tokenClient.requestAccessToken({ prompt: "" });
+  if (!tokenClient) {
+    showToast("Đăng nhập Google chưa sẵn sàng. Vui lòng tải lại trang.");
+    return;
+  }
+  tokenClient.requestAccessToken({ prompt: "select_account" });
 });
 
 render();
