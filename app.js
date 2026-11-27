@@ -1,4 +1,5 @@
-const PAGE_SIZE = 20;
+const DEFAULT_PAGE_SIZE = 50;
+let pageSize = DEFAULT_PAGE_SIZE;
 let emails = [];
 let currentFolder = "INBOX";
 let sortField = "date";
@@ -20,12 +21,31 @@ let contextEmail = null;
 let loadedFolder = null;
 let loadedQuery = "";
 let loadedPage = 0;
+let loadedPageSize = DEFAULT_PAGE_SIZE;
+let emailLoadGeneration = 0;
+let gmailProgress = "";
+let activeMessageBody = null;
+let activeMessageSnippet = "";
 let restoreTokenOnReady = false;
 let sessionExpiresAt = 0;
 const SESSION_KEY = "mailhub-session";
 const EMAIL_CACHE_KEY = "mailhub-emails";
 const LABEL_CACHE_KEY = "mailhub-labels";
 const PROFILE_CACHE_KEY = "mailhub-profile";
+
+function persistLocalValue(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (error) {
+    if (error && (error.name === "QuotaExceededError" || error.code === 22 || error.code === 1014)) {
+      console.warn("Mailhub browser storage is full; this update was not cached.");
+      showToast("Bộ nhớ trình duyệt đã đầy; dữ liệu mới chưa được lưu vào cache.");
+      return false;
+    }
+    throw error;
+  }
+}
 
 const mailList = document.getElementById("mailList");
 const emptyState = document.getElementById("emptyState");
@@ -46,23 +66,24 @@ const sortDirectionSelect = document.getElementById("sortDirection");
 const pageStatus = document.getElementById("pageStatus");
 const previousPageButton = document.getElementById("previousPage");
 const nextPageButton = document.getElementById("nextPage");
+const pageSizeSelect = document.getElementById("pageSizeSelect");
 const mailNav = document.getElementById("mailNav");
-const userLabels = document.getElementById("userLabels");
-const userLabelSection = document.getElementById("userLabelSection");
 const emailContextMenu = document.getElementById("emailContextMenu");
 const messageModal = document.getElementById("messageModal");
-const messageDetailBody = document.getElementById("messageDetailBody");
+const messageDetailFrame = document.getElementById("messageDetailFrame");
+const loadRemoteImagesButton = document.getElementById("loadRemoteImages");
 const contextLabelMenu = document.getElementById("applyLabels");
 const contextMoveMenu = document.getElementById("moveToLabels");
 
 function saveEmails() {
   if (realGmailMode) {
-    localStorage.setItem(EMAIL_CACHE_KEY, JSON.stringify({
+    persistLocalValue(EMAIL_CACHE_KEY, JSON.stringify({
       emails,
       folder: currentFolder,
       folderName: currentFolderName,
       query: searchQuery,
       page: currentPage,
+      pageSize: pageSize === Infinity ? "all" : pageSize,
       pageTokens,
       nextPageToken,
       resultSizeEstimate
@@ -122,20 +143,46 @@ function updateSortControls() {
 }
 
 function updatePagination(visible) {
-  const start = visible.length ? currentPage * PAGE_SIZE + 1 : 0;
-  const end = currentPage * PAGE_SIZE + visible.length;
+  const start = visible.length
+    ? (pageSize === Infinity ? 1 : currentPage * pageSize + 1)
+    : 0;
+  const end = pageSize === Infinity ? visible.length : currentPage * pageSize + visible.length;
   const total = resultSizeEstimate ? ` / khoảng ${resultSizeEstimate} thư` : " thư";
   pageStatus.textContent = `${start}–${end}${total}`;
+  pageSizeSelect.value = pageSize === Infinity ? "all" : String(pageSize);
+  document.getElementById("pageNumber").textContent = pageSize === Infinity
+    ? "Tất cả"
+    : `Trang ${currentPage + 1}`;
   previousPageButton.disabled = currentPage === 0 || gmailLoading;
-  nextPageButton.disabled = !nextPageToken || gmailLoading;
+  nextPageButton.disabled = pageSize === Infinity || !nextPageToken || gmailLoading;
 }
 
 function render() {
   const visible = getVisibleEmails();
+  const scrollTop = mailList.scrollTop;
+  const rowHeight = window.innerWidth <= 680 ? 78 : 72;
+  const virtualize = pageSize === Infinity && visible.length > 200;
+  const overscan = 6;
+  const firstIndex = virtualize
+    ? Math.max(0, Math.floor(scrollTop / rowHeight) - overscan)
+    : 0;
+  const rowCount = virtualize
+    ? Math.ceil((mailList.clientHeight || 600) / rowHeight) + overscan * 2
+    : visible.length;
+  const lastIndex = Math.min(visible.length, firstIndex + rowCount);
+  const renderEmails = visible.slice(firstIndex, lastIndex);
   mailList.innerHTML = "";
-  emptyState.hidden = visible.length !== 0;
+  emptyState.hidden = visible.length !== 0 || gmailLoading;
 
-  visible.forEach(email => {
+  if (virtualize && firstIndex > 0) {
+    const spacer = document.createElement("div");
+    spacer.className = "mail-virtual-spacer";
+    spacer.style.height = `${firstIndex * rowHeight}px`;
+    spacer.setAttribute("aria-hidden", "true");
+    mailList.appendChild(spacer);
+  }
+
+  renderEmails.forEach(email => {
     const row = document.createElement("article");
     row.className = `mail-row ${email.unread ? "unread" : "read"} ${selectedIds.has(email.id) ? "selected" : ""}`;
     row.dataset.id = email.id;
@@ -186,18 +233,30 @@ function render() {
     mailList.appendChild(row);
   });
 
+  if (virtualize && lastIndex < visible.length) {
+    const spacer = document.createElement("div");
+    spacer.className = "mail-virtual-spacer";
+    spacer.style.height = `${(visible.length - lastIndex) * rowHeight}px`;
+    spacer.setAttribute("aria-hidden", "true");
+    mailList.appendChild(spacer);
+  }
+  mailList.scrollTop = scrollTop;
   updateSelection(visible);
   updateSummary(visible);
   updateSortControls();
   updatePagination(visible);
 }
 
+mailList.addEventListener("scroll", () => {
+  if (pageSize === Infinity && emails.length > 200) render();
+}, { passive: true });
+
 function updateSummary(visible) {
   folderTitle.textContent = currentFolderName;
   if (gmailLoadError) {
     mailSummary.textContent = `Không tải được Gmail: ${gmailLoadError}`;
   } else if (gmailLoading) {
-    mailSummary.textContent = "Đang tải thư Gmail...";
+    mailSummary.textContent = gmailProgress || "Đang tải thư Gmail...";
   } else {
     const unread = visible.filter(email => email.unread).length;
     mailSummary.textContent = `${unread} thư chưa đọc trên trang · khoảng ${resultSizeEstimate} thư`;
@@ -211,7 +270,7 @@ function updateProfile(name, email) {
     ? initials(name)
     : email.slice(0, 2).toUpperCase();
   if (realGmailMode && email && email !== "Chưa kết nối") {
-    localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify({ name, email }));
+    persistLocalValue(PROFILE_CACHE_KEY, JSON.stringify({ name, email }));
   }
 }
 
@@ -252,14 +311,21 @@ function renderFolderNavigation() {
     .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   const custom = gmailLabels.filter(label => label.type === "user");
   mailNav.replaceChildren();
-  userLabels.replaceChildren();
+  const appendSectionHeading = text => {
+    const heading = document.createElement("div");
+    heading.className = "nav-section-heading";
+    heading.textContent = text;
+    mailNav.appendChild(heading);
+  };
 
-  system.forEach(label => {
+  const appendSystemLabel = label => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `nav-item ${currentFolder === label.id ? "active" : ""}`;
+    if (label.id.startsWith("CATEGORY_")) button.classList.add("category-nav-item");
     button.dataset.folder = label.id;
     button.dataset.folderName = systemNames[label.id];
+    button.title = systemNames[label.id];
     const labelText = document.createElement("span");
     labelText.className = "nav-label";
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -276,22 +342,37 @@ function renderFolderNavigation() {
       button.appendChild(count);
     }
     mailNav.appendChild(button);
-  });
+  };
 
+  const primaryIds = ["INBOX", "STARRED", "SENT", "DRAFT", "TRASH", "SPAM", "IMPORTANT", "ALL_MAIL"];
+  const categories = system.filter(label => label.id.startsWith("CATEGORY_"));
+  appendSectionHeading("Thư mục");
+  system.filter(label => primaryIds.includes(label.id)).forEach(appendSystemLabel);
+  if (categories.length) {
+    appendSectionHeading("Danh mục");
+    categories.forEach(appendSystemLabel);
+  }
+  if (custom.length) appendSectionHeading("Nhãn");
   custom.forEach((label, index) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `label-item ${currentFolder === label.id ? "active" : ""}`;
     button.dataset.folder = label.id;
     button.dataset.folderName = label.name;
+    button.title = label.name;
     const dot = document.createElement("span");
     dot.className = `label-dot label-color-${index % 3}`;
     const text = document.createElement("span");
     text.textContent = label.name;
     button.append(dot, text);
-    userLabels.appendChild(button);
+    if (label.messagesUnread) {
+      const count = document.createElement("span");
+      count.className = "nav-count";
+      count.textContent = label.messagesUnread;
+      button.appendChild(count);
+    }
+    mailNav.appendChild(button);
   });
-  userLabelSection.hidden = custom.length === 0;
 }
 
 function updateSelection(visible) {
@@ -374,23 +455,87 @@ function decodeBase64Url(value) {
 }
 
 function extractMessageBody(payload) {
-  const plainParts = [];
-  const htmlParts = [];
+  const bodies = { plain: [], html: [] };
   function visit(part) {
-    if (part.mimeType === "text/plain" && part.body?.data) plainParts.push(part.body.data);
-    if (part.mimeType === "text/html" && part.body?.data) htmlParts.push(part.body.data);
+    if (part.mimeType === "text/plain" && part.body?.data) bodies.plain.push(decodeBase64Url(part.body.data));
+    if (part.mimeType === "text/html" && part.body?.data) bodies.html.push(decodeBase64Url(part.body.data));
     (part.parts || []).forEach(visit);
   }
   visit(payload);
-  if (plainParts.length) return plainParts.map(decodeBase64Url).join("\n\n");
-  if (htmlParts.length) {
-    const html = htmlParts.map(decodeBase64Url).join("\n");
-    const parsed = new DOMParser().parseFromString(html, "text/html");
-    parsed.querySelectorAll("script, style").forEach(element => element.remove());
-    return parsed.body.textContent || "";
+  if (!bodies.html.length && !bodies.plain.length && payload.body?.data) {
+    bodies.plain.push(decodeBase64Url(payload.body.data));
   }
-  if (payload.body?.data) return decodeBase64Url(payload.body.data);
-  return "";
+  return {
+    html: bodies.html.join("\n"),
+    text: bodies.plain.join("\n\n")
+  };
+}
+
+function buildEmailDocument(html, allowRemoteImages = false) {
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  parsed.querySelectorAll("script, iframe, frame, frameset, object, embed, form, input, button, textarea, select, option, video, audio, source, track, base, meta, link, svg, math").forEach(element => element.remove());
+  parsed.querySelectorAll("style").forEach(style => {
+    style.textContent = style.textContent
+      .replace(/@import[^;]+;?/gi, "")
+      .replace(/url\s*\([^)]*\)/gi, "none")
+      .replace(/expression\s*\([^)]*\)/gi, "");
+  });
+
+  let remoteImageCount = 0;
+  parsed.body.querySelectorAll("*").forEach(element => {
+    [...element.attributes].forEach(attribute => {
+      const name = attribute.name.toLowerCase();
+      const value = attribute.value.trim();
+      if (name.startsWith("on") || name === "srcset" || name === "srcdoc" ||
+          name === "formaction" || name === "action" || name === "background" ||
+          name === "poster" || name === "dynsrc" || name === "lowsrc" ||
+          name === "xlink:href" || (name === "src" && element.tagName !== "IMG")) {
+        element.removeAttribute(attribute.name);
+      } else if (name === "style") {
+        element.setAttribute("style", value
+          .replace(/url\s*\([^)]*\)/gi, "none")
+          .replace(/expression\s*\([^)]*\)/gi, ""));
+      } else if (name === "href" && !/^(https?:|mailto:|#)/i.test(value)) {
+        element.removeAttribute(attribute.name);
+      }
+    });
+
+    if (element.tagName === "IMG") {
+      const src = element.getAttribute("src") || "";
+      if (/^https?:\/\//i.test(src)) {
+        remoteImageCount++;
+        element.dataset.remoteSrc = src;
+        if (allowRemoteImages) element.setAttribute("src", src);
+        else element.removeAttribute("src");
+      } else if (!/^data:image\/(?:png|gif|jpe?g|webp);/i.test(src)) {
+        element.removeAttribute("src");
+      }
+    }
+
+    if (element.tagName === "A" && element.hasAttribute("href")) {
+      element.setAttribute("target", "_blank");
+      element.setAttribute("rel", "noopener noreferrer");
+    }
+  });
+
+  const policy = parsed.createElement("meta");
+  policy.httpEquiv = "Content-Security-Policy";
+  policy.content = `default-src 'none'; img-src data: blob:${allowRemoteImages ? " https:" : ""}; style-src 'unsafe-inline'; font-src data:`;
+  parsed.head.prepend(policy);
+  const baseStyles = parsed.createElement("style");
+  baseStyles.textContent = "html{overflow-wrap:anywhere}body{margin:0;padding:18px;font-family:Arial,sans-serif;font-size:14px;line-height:1.55;color:#263445}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap;font:inherit}";
+  parsed.head.append(baseStyles);
+  return {
+    html: `<!doctype html>${parsed.documentElement.outerHTML}`,
+    remoteImageCount
+  };
+}
+
+function renderMessageBody(content, snippet = "", allowRemoteImages = false) {
+  const html = content.html || `<pre>${escapeHtml(content.text || snippet || "(Thư không có nội dung văn bản)")}</pre>`;
+  const rendered = buildEmailDocument(html, allowRemoteImages);
+  messageDetailFrame.srcdoc = rendered.html;
+  loadRemoteImagesButton.hidden = allowRemoteImages || rendered.remoteImageCount === 0;
 }
 
 async function openMessage(email) {
@@ -399,11 +544,16 @@ async function openMessage(email) {
   document.getElementById("messageDetailSender").textContent = email.sender;
   document.getElementById("messageDetailEmail").textContent = email.email;
   document.getElementById("messageDetailDate").textContent = new Date(email.date).toLocaleString("vi-VN");
-  messageDetailBody.textContent = "";
+  messageDetailFrame.srcdoc = "";
+  loadRemoteImagesButton.hidden = true;
+  activeMessageBody = null;
+  activeMessageSnippet = "";
   messageModal.hidden = false;
   try {
     const message = await gmailRequest(`/users/me/messages/${email.id}?format=full`);
-    messageDetailBody.textContent = extractMessageBody(message.payload || {}) || message.snippet || "(Thư không có nội dung văn bản)";
+    activeMessageBody = extractMessageBody(message.payload || {});
+    activeMessageSnippet = message.snippet || "";
+    renderMessageBody(activeMessageBody, activeMessageSnippet);
     if (email.unread) {
       await gmailRequest(`/users/me/messages/${email.id}/modify`, {
         method: "POST",
@@ -414,10 +564,15 @@ async function openMessage(email) {
       render();
     }
   } catch (error) {
-    messageDetailBody.textContent = `Không tải được nội dung thư: ${error.message}`;
+    activeMessageBody = { text: `Không tải được nội dung thư: ${error.message}` };
+    renderMessageBody(activeMessageBody);
     showToast(error.message);
   }
 }
+
+loadRemoteImagesButton.addEventListener("click", () => {
+  if (activeMessageBody) renderMessageBody(activeMessageBody, activeMessageSnippet, true);
+});
 
 function addContextLabel(container, label, action) {
   const button = document.createElement("button");
@@ -473,6 +628,9 @@ function restoreEmailsToView(removed, view) {
 
 async function trashMessages(ids) {
   const view = captureMailView();
+  emailLoadGeneration++;
+  gmailLoading = false;
+  gmailProgress = "";
   const removed = removeEmailsFromView(ids);
   if (!realGmailMode) {
     showToast("Đã xóa thư khỏi danh sách");
@@ -598,12 +756,13 @@ function resetPagination() {
   currentPage = 0;
   nextPageToken = null;
   resultSizeEstimate = 0;
+  mailList.scrollTop = 0;
 }
 
 async function loadGmailLabels() {
   const result = await gmailRequest("/users/me/labels");
   gmailLabels = result.labels || [];
-  localStorage.setItem(LABEL_CACHE_KEY, JSON.stringify(gmailLabels));
+  persistLocalValue(LABEL_CACHE_KEY, JSON.stringify(gmailLabels));
   renderFolderNavigation();
 }
 
@@ -613,31 +772,62 @@ async function loadEmailPage(pageIndex) {
   return loadGmailEmails();
 }
 
+pageSizeSelect.addEventListener("change", () => {
+  pageSize = pageSizeSelect.value === "all" ? Infinity : Number(pageSizeSelect.value);
+  resetPagination();
+  selectedIds.clear();
+  loadGmailEmails();
+});
+
 async function loadGmailEmails(preserveOnError = false) {
   if (!realGmailMode || !accessToken) return false;
+  const generation = ++emailLoadGeneration;
+  const requestFolder = currentFolder;
+  const requestQuery = searchQuery;
+  const requestPage = currentPage;
+  const requestPageSize = pageSize;
+  const requestPageToken = pageTokens[requestPage];
   const previousEmails = emails;
   const previousNextPageToken = nextPageToken;
   const previousResultSizeEstimate = resultSizeEstimate;
   const previousStateMatches = loadedFolder === currentFolder &&
-    loadedQuery === searchQuery && loadedPage === currentPage;
+    loadedQuery === searchQuery && loadedPage === currentPage && loadedPageSize === pageSize;
   gmailLoading = true;
   gmailLoadError = "";
+  gmailProgress = "";
   nextPageToken = null;
-  emails = [];
   render();
   try {
-    const params = new URLSearchParams({ maxResults: String(PAGE_SIZE) });
-    const query = getGmailQuery();
+    const allMessages = requestPageSize === Infinity;
+    const params = new URLSearchParams({ maxResults: String(allMessages ? 500 : requestPageSize) });
+    const query = requestQuery;
     if (query) params.set("q", query);
-    if (currentFolder !== "STARRED") params.set("labelIds", currentFolder);
+    if (requestFolder !== "STARRED") params.set("labelIds", requestFolder);
     else params.set("q", [query, "is:starred"].filter(Boolean).join(" "));
-    if (pageTokens[currentPage]) params.set("pageToken", pageTokens[currentPage]);
-    const [profile, list] = await Promise.all([
+    if (requestPageToken) params.set("pageToken", requestPageToken);
+    const [profile, firstPage] = await Promise.all([
       gmailRequest("/users/me/profile"),
       gmailRequest(`/users/me/messages?${params}`)
     ]);
-    resultSizeEstimate = list.resultSizeEstimate || 0;
-    nextPageToken = list.nextPageToken || null;
+    let messageRefs = firstPage.messages || [];
+    let pageToken = firstPage.nextPageToken || null;
+    const estimate = firstPage.resultSizeEstimate || 0;
+    if (allMessages) {
+      while (pageToken) {
+        if (generation !== emailLoadGeneration) return false;
+        gmailProgress = `Đang lấy danh sách thư: ${messageRefs.length}${estimate ? ` / khoảng ${estimate}` : ""}`;
+        render();
+        const nextPage = await gmailRequest(`/users/me/messages?${new URLSearchParams({
+          maxResults: "500",
+          ...(requestQuery ? { q: requestQuery } : {}),
+          ...(requestFolder !== "STARRED" ? { labelIds: requestFolder } : { q: [requestQuery, "is:starred"].filter(Boolean).join(" ") }),
+          pageToken
+        })}`);
+        messageRefs = messageRefs.concat(nextPage.messages || []);
+        pageToken = nextPage.nextPageToken || null;
+      }
+    }
+    if (generation !== emailLoadGeneration) return false;
     const currentName = document.getElementById("profileName").textContent;
     const currentEmail = document.getElementById("profileEmail").textContent;
     updateProfile(
@@ -647,25 +837,38 @@ async function loadGmailEmails(preserveOnError = false) {
         : currentName,
       profile.emailAddress
     );
-    const messageRefs = list.messages || [];
-    const results = await Promise.all(messageRefs.map(ref =>
-      gmailRequest(`/users/me/messages/${ref.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`)
-    ));
+    const results = [];
+    for (let index = 0; index < messageRefs.length; index += 10) {
+      if (generation !== emailLoadGeneration) return false;
+      const batch = messageRefs.slice(index, index + 10);
+      gmailProgress = `Đang tải nội dung thư: ${Math.min(index + batch.length, messageRefs.length)} / ${messageRefs.length}`;
+      render();
+      results.push(...await Promise.all(batch.map(ref =>
+        gmailRequest(`/users/me/messages/${ref.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`)
+      )));
+    }
+    if (generation !== emailLoadGeneration) return false;
     emails = results.map(mapGmailMessage);
     gmailLoading = false;
-    if (nextPageToken) pageTokens[currentPage + 1] = nextPageToken;
-    loadedFolder = currentFolder;
-    loadedQuery = searchQuery;
-    loadedPage = currentPage;
+    gmailProgress = "";
+    nextPageToken = allMessages ? null : firstPage.nextPageToken || null;
+    resultSizeEstimate = allMessages ? messageRefs.length : estimate;
+    if (nextPageToken) pageTokens[requestPage + 1] = nextPageToken;
+    loadedFolder = requestFolder;
+    loadedQuery = requestQuery;
+    loadedPage = requestPage;
+    loadedPageSize = requestPageSize;
     saveEmails();
     render();
     return true;
   } catch (error) {
+    if (generation !== emailLoadGeneration) return false;
     const keepPreviousPage = preserveOnError || previousStateMatches;
     emails = keepPreviousPage ? previousEmails : [];
     nextPageToken = keepPreviousPage ? previousNextPageToken : null;
     if (keepPreviousPage) resultSizeEstimate = previousResultSizeEstimate;
     gmailLoading = false;
+    gmailProgress = "";
     gmailLoadError = error.message;
     render();
     showToast(error.message);
@@ -690,14 +893,13 @@ mailNav.addEventListener("click", event => {
   const button = event.target.closest("[data-folder]");
   if (button) selectFolder(button);
 });
-userLabels.addEventListener("click", event => {
-  const button = event.target.closest("[data-folder]");
-  if (button) selectFolder(button);
-});
 
 let searchTimer;
 searchInput.addEventListener("input", event => {
   searchQuery = event.target.value.trim();
+  emailLoadGeneration++;
+  gmailLoading = false;
+  gmailProgress = "";
   resetPagination();
   render();
   if (realGmailMode) {
@@ -886,9 +1088,14 @@ function restoreSavedSession() {
       pageTokens = Array.isArray(emailCache.pageTokens) ? emailCache.pageTokens : [null];
       nextPageToken = emailCache.nextPageToken || null;
       resultSizeEstimate = Number(emailCache.resultSizeEstimate) || 0;
+      pageSize = emailCache.pageSize === "all"
+        ? Infinity
+        : Number(emailCache.pageSize) || DEFAULT_PAGE_SIZE;
+      pageSizeSelect.value = pageSize === Infinity ? "all" : String(pageSize);
       loadedFolder = currentFolder;
       loadedQuery = searchQuery;
       loadedPage = currentPage;
+      loadedPageSize = pageSize;
     }
     gmailLabels = Array.isArray(cachedLabels) ? cachedLabels : [];
     if (cachedProfile?.name && cachedProfile?.email) {
@@ -923,12 +1130,14 @@ function clearSavedSession() {
 }
 
 function logout() {
+  emailLoadGeneration++;
   const token = accessToken;
   accessToken = null;
   sessionExpiresAt = 0;
   restoreTokenOnReady = false;
   realGmailMode = false;
   gmailLoading = false;
+  gmailProgress = "";
   gmailLoadError = "";
   emails = [];
   gmailLabels = [];
@@ -939,6 +1148,8 @@ function logout() {
   searchInput.value = "";
   searchQuery = "";
   resetPagination();
+  pageSize = DEFAULT_PAGE_SIZE;
+  pageSizeSelect.value = String(DEFAULT_PAGE_SIZE);
   clearSavedSession();
   updateProfile("Chưa đăng nhập", "Chưa kết nối");
   showLoginScreen();
@@ -972,7 +1183,7 @@ function initializeGmailOAuth() {
       }
       accessToken = response.access_token;
       sessionExpiresAt = Date.now() + (Number(response.expires_in) || 3600) * 1000;
-      localStorage.setItem(SESSION_KEY, JSON.stringify({
+      persistLocalValue(SESSION_KEY, JSON.stringify({
         accessToken,
         expiresAt: sessionExpiresAt
       }));

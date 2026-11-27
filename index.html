@@ -41,15 +41,7 @@
       Soạn thư
     </button>
 
-    <nav class="mail-nav" id="mailNav" aria-label="Thư mục"></nav>
-
-    <div class="labels" id="userLabelSection" hidden>
-      <div class="labels-heading">
-        <span>Nhãn</span>
-        <button aria-label="Thêm nhãn">+</button>
-      </div>
-      <div id="userLabels"></div>
-    </div>
+    <nav class="mail-nav" id="mailNav" aria-label="Thư mục và nhãn"></nav>
 
     <div class="profile">
       <div class="avatar" id="accountAvatar">?</div>
@@ -140,6 +132,13 @@
       <div class="pagination-bar">
         <span id="pageStatus">0–0 thư</span>
         <div class="pagination-actions">
+          <label class="page-size-control" for="pageSizeSelect">Mỗi trang
+            <select id="pageSizeSelect" aria-label="Số thư mỗi trang">
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+              <option value="all">Tất cả</option>
+            </select>
+          </label>
           <button type="button" id="previousPage" aria-label="Trang trước" disabled>‹</button>
           <span id="pageNumber">Trang 1</span>
           <button type="button" id="nextPage" aria-label="Trang tiếp theo" disabled>›</button>
@@ -177,7 +176,10 @@
         <span id="messageDetailEmail"></span>
         <time id="messageDetailDate"></time>
       </div>
-      <div class="message-detail-body" id="messageDetailBody" aria-live="polite"></div>
+      <div class="message-detail-body">
+        <button type="button" class="remote-image-button" id="loadRemoteImages" aria-label="Tải hình ảnh bên ngoài cho email này" title="Hình ảnh bên ngoài có thể theo dõi hoạt động của bạn" hidden>Tải hình ảnh bên ngoài</button>
+        <iframe id="messageDetailFrame" title="Nội dung email" sandbox="allow-popups"></iframe>
+      </div>
     </article>
   </div>
 
