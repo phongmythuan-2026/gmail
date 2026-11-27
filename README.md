@@ -1,0 +1,17 @@
+# Gmail Manager
+
+Ứng dụng quản lý Gmail bằng giao diện web tĩnh.
+
+## Chạy ứng dụng
+
+```bash
+npx serve -l 5173
+```
+
+Mở `http://localhost:5173`, sau đó nhấn **Kết nối Gmail**.
+
+Trong Google Cloud Console, OAuth client cần cho phép JavaScript origin:
+
+- `http://localhost:5173`
+
+Ứng dụng yêu cầu quyền Gmail sửa đổi thư để hiển thị, tìm kiếm, gắn sao, đánh dấu đã đọc, chuyển thư vào thùng rác và gửi thư.

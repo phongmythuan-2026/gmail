@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gmail Manager</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M3 5.5A2.5 2.5 0 0 1 5.5 3h13A2.5 2.5 0 0 1 21 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5v-13Z"/><path d="m4.5 5 7.5 6 7.5-6"/></svg>
+      </div>
+      <span>Mailhub</span>
+    </div>
+
+    <button class="compose-button" id="composeButton">
+      <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>
+      Soạn thư
+    </button>
+
+    <nav class="mail-nav" aria-label="Thư mục">
+      <button class="nav-item active" data-folder="inbox">
+        <span class="nav-label">
+          <svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="m5.5 5.5-3 6.5v6a2 2 0 0 0 2 2h15a2 2 0 0 0 2-2v-6l-3-6.5A2 2 0 0 0 18.7 4H5.3a2 2 0 0 0-1.8 1.5Z"/></svg>
+          Hộp thư đến
+        </span>
+        <span class="nav-count" id="inboxCount">8</span>
+      </button>
+      <button class="nav-item" data-folder="starred">
+        <span class="nav-label">
+          <svg viewBox="0 0 24 24"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2L5.8 21 7 14.2l-5-4.9 6.9-1Z"/></svg>
+          Gắn sao
+        </span>
+      </button>
+      <button class="nav-item" data-folder="sent">
+        <span class="nav-label">
+          <svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+          Đã gửi
+        </span>
+      </button>
+      <button class="nav-item" data-folder="draft">
+        <span class="nav-label">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h6"/></svg>
+          Thư nháp
+        </span>
+      </button>
+      <button class="nav-item" data-folder="trash">
+        <span class="nav-label">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V3h8v3M19 6l-1 15H6L5 6M10 11v6M14 11v6"/></svg>
+          Thùng rác
+        </span>
+      </button>
+    </nav>
+
+    <div class="labels">
+      <div class="labels-heading">
+        <span>Nhãn</span>
+        <button aria-label="Thêm nhãn">+</button>
+      </div>
+      <button class="label-item"><span class="label-dot work"></span>Công việc</button>
+      <button class="label-item"><span class="label-dot personal"></span>Cá nhân</button>
+      <button class="label-item"><span class="label-dot important"></span>Quan trọng</button>
+    </div>
+
+    <div class="profile">
+      <div class="avatar">TN</div>
+      <div class="profile-copy">
+        <strong>Trần Ngọc</strong>
+        <span>ngoc.tran@gmail.com</span>
+      </div>
+      <button class="profile-menu" aria-label="Tùy chọn tài khoản">•••</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="search-wrap">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        <input id="searchInput" type="search" placeholder="Tìm kiếm thư..." autocomplete="off">
+        <kbd>⌘ K</kbd>
+      </div>
+      <div class="top-actions">
+        <button class="connect-button" id="connectButton">Kết nối Gmail</button>
+        <button class="icon-button" aria-label="Thông báo">
+          <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+        </button>
+        <button class="icon-button" aria-label="Cài đặt">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 1.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2H11V20a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L6.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 5 14H4.8v-4H5a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L6.2 7 8 5.2l.1.1A1.7 1.7 0 0 0 10 5.6a1.7 1.7 0 0 0 1-1.6v-.2h4V4a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="mail-panel">
+      <div class="panel-heading">
+        <div>
+          <h1 id="folderTitle">Hộp thư đến</h1>
+          <p id="mailSummary">8 thư chưa đọc</p>
+        </div>
+        <button class="sort-button" id="sortButton">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M10 18h4"/></svg>
+          <span id="sortLabel">Mới nhất</span>
+          <svg class="chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></svg>
+        </button>
+      </div>
+
+      <div class="bulk-bar">
+        <label class="check-wrap" aria-label="Chọn tất cả">
+          <input type="checkbox" id="selectAll">
+          <span class="custom-check"></span>
+        </label>
+        <button class="bulk-action" id="refreshButton" aria-label="Làm mới">
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7L20 19"/><path d="M20 13v-6h-6"/></svg>
+        </button>
+        <button class="bulk-action" id="bulkDelete" aria-label="Xóa thư đã chọn">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V3h8v3M19 6l-1 15H6L5 6M10 11v6M14 11v6"/></svg>
+        </button>
+        <span class="selected-count" id="selectedCount"></span>
+      </div>
+
+      <div class="mail-list" id="mailList"></div>
+      <div class="empty-state" id="emptyState" hidden>
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="m5.5 5.5-3 6.5v6a2 2 0 0 0 2 2h15a2 2 0 0 0 2-2v-6l-3-6.5A2 2 0 0 0 18.7 4H5.3a2 2 0 0 0-1.8 1.5Z"/></svg>
+        </div>
+        <h2>Không tìm thấy thư</h2>
+        <p>Thử thay đổi từ khóa hoặc bộ lọc.</p>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal-backdrop" id="composeModal" hidden>
+    <div class="compose-modal" role="dialog" aria-modal="true" aria-labelledby="composeTitle">
+      <header>
+        <h2 id="composeTitle">Thư mới</h2>
+        <button id="closeCompose" aria-label="Đóng">×</button>
+      </header>
+      <form id="composeForm">
+        <input id="toInput" type="email" placeholder="Người nhận" required>
+        <input id="subjectInput" type="text" placeholder="Chủ đề" required>
+        <textarea id="bodyInput" placeholder="Nội dung thư..." required></textarea>
+        <footer>
+          <button type="submit" class="send-button">Gửi thư</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
