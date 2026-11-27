@@ -19,6 +19,8 @@ let selectedIds = new Set();
 let accessToken = null;
 let tokenClient = null;
 let realGmailMode = false;
+let gmailLoading = false;
+let gmailLoadError = "";
 
 const mailList = document.getElementById("mailList");
 const emptyState = document.getElementById("emptyState");
@@ -41,6 +43,10 @@ function loadEmails() {
 }
 
 function saveEmails() {
+  if (realGmailMode) {
+    localStorage.removeItem("mailhub-emails");
+    return;
+  }
   localStorage.setItem("mailhub-emails", JSON.stringify(emails));
 }
 
@@ -148,7 +154,11 @@ function render() {
 function updateSummary(visible, unreadCount) {
   const names = { inbox: "Hộp thư đến", starred: "Gắn sao", sent: "Đã gửi", draft: "Thư nháp", trash: "Thùng rác" };
   folderTitle.textContent = names[currentFolder];
-  if (currentFolder === "inbox") {
+  if (gmailLoadError) {
+    mailSummary.textContent = `Không tải được Gmail: ${gmailLoadError}`;
+  } else if (gmailLoading) {
+    mailSummary.textContent = "Đang tải thư Gmail...";
+  } else if (currentFolder === "inbox") {
     mailSummary.textContent = `${unreadCount} thư chưa đọc · ${emails.filter(e => e.folder === "inbox").length} thư`;
   } else {
     mailSummary.textContent = `${visible.length} thư`;
@@ -194,7 +204,7 @@ async function gmailRequest(path, options = {}) {
 }
 
 function getHeader(message, name) {
-  return message.payload?.headers?.find(header => header.name.toLowerCase() === name.toLower())?.value || "";
+  return message.payload?.headers?.find(header => header.name.toLowerCase() === name.toLowerCase())?.value || "";
 }
 
 function mapGmailMessage(message) {
@@ -237,19 +247,35 @@ function getGmailQuery() {
 }
 
 async function loadGmailEmails() {
-  if (!realGmailMode || !accessToken) return;
+  if (!realGmailMode || !accessToken) return false;
+  gmailLoading = true;
+  gmailLoadError = "";
+  emails = [];
+  render();
   try {
     const params = new URLSearchParams({ maxResults: "40", q: getGmailQuery() });
-    const list = await gmailRequest(`/users/me/messages?${params}`);
+    const [profile, list] = await Promise.all([
+      gmailRequest("/users/me/profile"),
+      gmailRequest(`/users/me/messages?${params}`)
+    ]);
+    document.getElementById("profileEmail").textContent = profile.emailAddress;
     const messageRefs = list.messages || [];
     const results = await Promise.all(messageRefs.map(ref =>
       gmailRequest(`/users/me/messages/${ref.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`)
     ));
     emails = results.map(mapGmailMessage);
     saveEmails();
+    gmailLoading = false;
     render();
+    return true;
   } catch (error) {
+    emails = [];
+    saveEmails();
+    gmailLoading = false;
+    gmailLoadError = error.message;
+    render();
     showToast(error.message);
+    return false;
   }
 }
 
@@ -374,7 +400,7 @@ document.getElementById("composeForm").addEventListener("submit", event => {
 });
 
 document.addEventListener("keydown", event => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLower() === "k") {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     searchInput.focus();
   }
@@ -398,8 +424,7 @@ function initializeGmailOAuth() {
       realGmailMode = true;
       document.getElementById("connectButton").textContent = "Đã kết nối";
       document.getElementById("connectButton").classList.add("connected");
-      await loadGmailEmails();
-      showToast("Đã kết nối Gmail");
+      if (await loadGmailEmails()) showToast("Đã kết nối Gmail");
     }
   });
 }
