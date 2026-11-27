@@ -11,6 +11,23 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <section class="auth-screen" id="authScreen" aria-labelledby="authTitle">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M3 5.5A2.5 2.5 0 0 1 5.5 3h13A2.5 2.5 0 0 1 21 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5v-13Z"/><path d="m4.5 5 7.5 6 7.5-6"/></svg>
+        </div>
+        <span>Mailhub</span>
+      </div>
+      <h1 id="authTitle">Quản lý Gmail của bạn</h1>
+      <p>Đăng nhập bằng Google để xem và quản lý email trong hộp thư của bạn.</p>
+      <button class="auth-button" id="authConnectButton" type="button">Đăng nhập bằng Google</button>
+      <p class="auth-error" id="authError" role="alert" aria-live="polite"></p>
+      <span class="auth-note">Kết nối an toàn qua Google OAuth</span>
+    </div>
+  </section>
+
+  <div class="app-shell" id="appShell" hidden>
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">
@@ -24,48 +41,14 @@
       Soạn thư
     </button>
 
-    <nav class="mail-nav" aria-label="Thư mục">
-      <button class="nav-item active" data-folder="inbox">
-        <span class="nav-label">
-          <svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="m5.5 5.5-3 6.5v6a2 2 0 0 0 2 2h15a2 2 0 0 0 2-2v-6l-3-6.5A2 2 0 0 0 18.7 4H5.3a2 2 0 0 0-1.8 1.5Z"/></svg>
-          Hộp thư đến
-        </span>
-        <span class="nav-count" id="inboxCount">8</span>
-      </button>
-      <button class="nav-item" data-folder="starred">
-        <span class="nav-label">
-          <svg viewBox="0 0 24 24"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2L5.8 21 7 14.2l-5-4.9 6.9-1Z"/></svg>
-          Gắn sao
-        </span>
-      </button>
-      <button class="nav-item" data-folder="sent">
-        <span class="nav-label">
-          <svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
-          Đã gửi
-        </span>
-      </button>
-      <button class="nav-item" data-folder="draft">
-        <span class="nav-label">
-          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h6"/></svg>
-          Thư nháp
-        </span>
-      </button>
-      <button class="nav-item" data-folder="trash">
-        <span class="nav-label">
-          <svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V3h8v3M19 6l-1 15H6L5 6M10 11v6M14 11v6"/></svg>
-          Thùng rác
-        </span>
-      </button>
-    </nav>
+    <nav class="mail-nav" id="mailNav" aria-label="Thư mục"></nav>
 
-    <div class="labels">
+    <div class="labels" id="userLabelSection" hidden>
       <div class="labels-heading">
         <span>Nhãn</span>
         <button aria-label="Thêm nhãn">+</button>
       </div>
-      <button class="label-item"><span class="label-dot work"></span>Công việc</button>
-      <button class="label-item"><span class="label-dot personal"></span>Cá nhân</button>
-      <button class="label-item"><span class="label-dot important"></span>Quan trọng</button>
+      <div id="userLabels"></div>
     </div>
 
     <div class="profile">
@@ -100,13 +83,28 @@
       <div class="panel-heading">
         <div>
           <h1 id="folderTitle">Hộp thư đến</h1>
-          <p id="mailSummary">8 thư chưa đọc</p>
+          <p id="mailSummary">Đăng nhập để tải thư</p>
         </div>
-        <button class="sort-button" id="sortButton">
-          <svg viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M10 18h4"/></svg>
-          <span id="sortLabel">Mới nhất</span>
-          <svg class="chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></svg>
-        </button>
+        <div class="sort-controls">
+          <button class="sort-button" id="sortButton" type="button" aria-expanded="false" aria-controls="sortMenu">
+            <svg viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M10 18h4"/></svg>
+            <span id="sortLabel">Ngày · Mới nhất</span>
+            <svg class="chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></svg>
+          </button>
+          <div class="sort-menu" id="sortMenu" hidden>
+            <label for="sortColumn">Sắp xếp theo</label>
+            <select id="sortColumn">
+              <option value="date">Ngày</option>
+              <option value="sender">Người gửi</option>
+              <option value="subject">Chủ đề</option>
+            </select>
+            <label for="sortDirection">Thứ tự</label>
+            <select id="sortDirection">
+              <option value="desc">Giảm dần (mới nhất / Z–A)</option>
+              <option value="asc">Tăng dần (cũ nhất / A–Z)</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       <div class="bulk-bar">
@@ -123,6 +121,14 @@
         <span class="selected-count" id="selectedCount"></span>
       </div>
 
+      <div class="column-header" role="row">
+        <span aria-hidden="true"></span>
+        <span aria-hidden="true"></span>
+        <button type="button" class="column-sort" data-sort-field="sender" aria-sort="none">Người gửi <span class="sort-indicator"></span></button>
+        <button type="button" class="column-sort" data-sort-field="subject" aria-sort="none">Chủ đề <span class="sort-indicator"></span></button>
+        <button type="button" class="column-sort date-heading" data-sort-field="date" aria-sort="descending">Ngày <span class="sort-indicator">↓</span></button>
+        <span aria-hidden="true"></span>
+      </div>
       <div class="mail-list" id="mailList"></div>
       <div class="empty-state" id="emptyState" hidden>
         <div class="empty-icon">
@@ -131,8 +137,17 @@
         <h2>Không tìm thấy thư</h2>
         <p>Thử thay đổi từ khóa hoặc bộ lọc.</p>
       </div>
+      <div class="pagination-bar">
+        <span id="pageStatus">0–0 thư</span>
+        <div class="pagination-actions">
+          <button type="button" id="previousPage" aria-label="Trang trước" disabled>‹</button>
+          <span id="pageNumber">Trang 1</span>
+          <button type="button" id="nextPage" aria-label="Trang tiếp theo" disabled>›</button>
+        </div>
+      </div>
     </section>
   </main>
+  </div>
 
   <div class="modal-backdrop" id="composeModal" hidden>
     <div class="compose-modal" role="dialog" aria-modal="true" aria-labelledby="composeTitle">
@@ -149,6 +164,40 @@
         </footer>
       </form>
     </div>
+  </div>
+
+  <div class="modal-backdrop" id="messageModal" hidden>
+    <article class="message-modal" role="dialog" aria-modal="true" aria-labelledby="messageDetailSubject">
+      <header class="message-detail-header">
+        <h2 id="messageDetailSubject">Đang tải thư...</h2>
+        <button id="closeMessage" type="button" aria-label="Đóng">×</button>
+      </header>
+      <div class="message-detail-meta">
+        <strong id="messageDetailSender"></strong>
+        <span id="messageDetailEmail"></span>
+        <time id="messageDetailDate"></time>
+      </div>
+      <div class="message-detail-body" id="messageDetailBody" aria-live="polite"></div>
+    </article>
+  </div>
+
+  <div class="email-context-menu" id="emailContextMenu" role="menu" hidden>
+    <button type="button" role="menuitem" data-email-action="open">Mở thư</button>
+    <button type="button" role="menuitem" data-context-kind="read" data-email-action="read">Đánh dấu đã đọc</button>
+    <button type="button" role="menuitem" data-context-kind="star" data-email-action="star">Gắn dấu sao</button>
+    <hr>
+    <button type="button" role="menuitem" data-email-action="archive">Lưu trữ</button>
+    <button type="button" role="menuitem" data-email-action="spam">Báo cáo thư rác</button>
+    <button type="button" role="menuitem" data-email-action="trash">Chuyển vào thùng rác</button>
+    <button type="button" role="menuitem" data-context-kind="important" data-email-action="important">Đánh dấu quan trọng</button>
+    <details class="context-submenu">
+      <summary>Di chuyển đến</summary>
+      <div id="moveToLabels"></div>
+    </details>
+    <details class="context-submenu">
+      <summary>Gắn nhãn</summary>
+      <div id="applyLabels"></div>
+    </details>
   </div>
 
   <div class="toast" id="toast" role="status"></div>

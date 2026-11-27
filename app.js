@@ -1,19 +1,8 @@
-const seedEmails = [
-  { id: 1, sender: "Nguyễn Minh Anh", email: "minhanh.nguyen@gmail.com", subject: "Báo cáo dự án tháng 11", preview: "Xin chào, mình gửi bản tổng hợp tiến độ và kế hoạch triển khai trong tháng này...", date: "2026-11-27T09:30:00", unread: true, starred: true, folder: "inbox", label: "Công việc", color: "#ee6c72" },
-  { id: 2, sender: "Figma", email: "notifications@figma.com", subject: "Linh đã bình luận trong Design System", preview: "Linh đã để lại một bình luận trên tệp Design System của bạn...", date: "2026-11-27T08:15:00", unread: true, starred: false, folder: "inbox", label: "Công việc", color: "#6d77dc" },
-  { id: 3, sender: "Shopee", email: "promo@shopee.vn", subject: "Ưu đãi độc quyền dành cho bạn", preview: "Flash sale hôm nay: giảm đến 50% cho hơn 10.000 sản phẩm yêu thích...", date: "2026-11-26T16:40:00", unread: true, starred: false, folder: "inbox", label: "Cá nhân", color: "#ed9a45" },
-  { id: 4, sender: "GitHub", email: "noreply@github.com", subject: "[team/product] Pull request đã được duyệt", preview: "Pull request #248 đã được hai thành viên trong nhóm duyệt và sẵn sàng merge...", date: "2026-11-26T14:10:00", unread: false, starred: true, folder: "inbox", label: "Công việc", color: "#536174" },
-  { id: 5, sender: "Bảo Ngọc", email: "baongoc.le@gmail.com", subject: "Cuối tuần đi cà phê nhé?", preview: "Cuối tuần này bạn rảnh không? Mình tìm được một quán mới ở quận 3...", date: "2026-11-25T19:20:00", unread: false, starred: false, folder: "inbox", label: "Cá nhân", color: "#9e72cf" },
-  { id: 6, sender: "Notion", email: "team@makenotion.com", subject: "Cập nhật không gian làm việc", preview: "Xem những thay đổi mới nhất trong không gian làm việc nhóm của bạn...", date: "2026-11-25T11:05:00", unread: false, starred: false, folder: "inbox", label: "Công việc", color: "#3f4c60" },
-  { id: 7, sender: "Spotify", email: "no-reply@spotify.com", subject: "Danh sách phát của tuần này", preview: "Dựa trên những bản nhạc bạn yêu thích, chúng tôi đã tạo một danh sách mới...", date: "2026-11-24T07:45:00", unread: false, starred: true, folder: "inbox", label: "Cá nhân", color: "#55b27d" },
-  { id: 8, sender: "Google Calendar", email: "calendar-notification@google.com", subject: "Nhắc lịch: Sprint planning", preview: "Cuộc họp Sprint planning sẽ bắt đầu lúc 09:30 ngày mai...", date: "2026-11-23T18:00:00", unread: true, starred: false, folder: "inbox", label: "Quan trọng", color: "#568bd5" },
-  { id: 9, sender: "Viettel", email: "support@viettel.vn", subject: "Hóa đơn dịch vụ tháng 11", preview: "Hóa đơn dịch vụ của quý khách đã được phát hành...", date: "2026-11-22T10:00:00", unread: false, starred: false, folder: "inbox", label: "Quan trọng", color: "#d85b5b" },
-  { id: 10, sender: "Tôi", email: "ngoc.tran@gmail.com", subject: "Tài liệu họp quý IV", preview: "Đây là tài liệu và agenda cho buổi họp quý IV...", date: "2026-11-21T15:30:00", unread: false, starred: false, folder: "sent", label: "Công việc", color: "#5a67d8" }
-];
-
-let emails = loadEmails();
-let currentFolder = "inbox";
-let sortMode = "newest";
+const PAGE_SIZE = 20;
+let emails = [];
+let currentFolder = "INBOX";
+let sortField = "date";
+let sortDirection = "desc";
 let searchQuery = "";
 let selectedIds = new Set();
 let accessToken = null;
@@ -21,6 +10,22 @@ let tokenClient = null;
 let realGmailMode = false;
 let gmailLoading = false;
 let gmailLoadError = "";
+let pageTokens = [null];
+let currentPage = 0;
+let nextPageToken = null;
+let resultSizeEstimate = 0;
+let gmailLabels = [];
+let currentFolderName = "Hộp thư đến";
+let contextEmail = null;
+let loadedFolder = null;
+let loadedQuery = "";
+let loadedPage = 0;
+let restoreTokenOnReady = false;
+let sessionExpiresAt = 0;
+const SESSION_KEY = "mailhub-session";
+const EMAIL_CACHE_KEY = "mailhub-emails";
+const LABEL_CACHE_KEY = "mailhub-labels";
+const PROFILE_CACHE_KEY = "mailhub-profile";
 
 const mailList = document.getElementById("mailList");
 const emptyState = document.getElementById("emptyState");
@@ -31,23 +36,38 @@ const selectAll = document.getElementById("selectAll");
 const selectedCount = document.getElementById("selectedCount");
 const folderTitle = document.getElementById("folderTitle");
 const mailSummary = document.getElementById("mailSummary");
-const inboxCount = document.getElementById("inboxCount");
 const toast = document.getElementById("toast");
-
-function loadEmails() {
-  try {
-    return JSON.parse(localStorage.getItem("mailhub-emails")) || seedEmails;
-  } catch {
-    return seedEmails;
-  }
-}
+const authScreen = document.getElementById("authScreen");
+const appShell = document.getElementById("appShell");
+const authError = document.getElementById("authError");
+const sortMenu = document.getElementById("sortMenu");
+const sortColumn = document.getElementById("sortColumn");
+const sortDirectionSelect = document.getElementById("sortDirection");
+const pageStatus = document.getElementById("pageStatus");
+const previousPageButton = document.getElementById("previousPage");
+const nextPageButton = document.getElementById("nextPage");
+const mailNav = document.getElementById("mailNav");
+const userLabels = document.getElementById("userLabels");
+const userLabelSection = document.getElementById("userLabelSection");
+const emailContextMenu = document.getElementById("emailContextMenu");
+const messageModal = document.getElementById("messageModal");
+const messageDetailBody = document.getElementById("messageDetailBody");
+const contextLabelMenu = document.getElementById("applyLabels");
+const contextMoveMenu = document.getElementById("moveToLabels");
 
 function saveEmails() {
   if (realGmailMode) {
-    localStorage.removeItem("mailhub-emails");
-    return;
+    localStorage.setItem(EMAIL_CACHE_KEY, JSON.stringify({
+      emails,
+      folder: currentFolder,
+      folderName: currentFolderName,
+      query: searchQuery,
+      page: currentPage,
+      pageTokens,
+      nextPageToken,
+      resultSizeEstimate
+    }));
   }
-  localStorage.setItem("mailhub-emails", JSON.stringify(emails));
 }
 
 function initials(name) {
@@ -64,13 +84,7 @@ function formatDate(value) {
 }
 
 function getVisibleEmails() {
-  let visible = emails.filter(email => {
-    if (currentFolder === "trash") return email.folder === "trash";
-    if (currentFolder === "starred") return email.starred && email.folder !== "trash";
-    if (currentFolder === "sent") return email.folder === "sent";
-    if (currentFolder === "draft") return email.folder === "draft";
-    return email.folder === "inbox";
-  });
+  let visible = emails.slice();
 
   if (searchQuery) {
     const query = searchQuery.toLowerCase();
@@ -80,10 +94,40 @@ function getVisibleEmails() {
   }
 
   return visible.sort((a, b) => {
-    if (sortMode === "oldest") return new Date(a.date) - new Date(b.date);
-    if (sortMode === "sender") return a.sender.localeCompare(b.sender, "vi");
-    return new Date(b.date) - new Date(a.date);
+    const comparison = sortField === "date"
+      ? new Date(a.date) - new Date(b.date)
+      : String(a[sortField] || "").localeCompare(String(b[sortField] || ""), "vi", { sensitivity: "base" });
+    return sortDirection === "asc" ? comparison : -comparison;
   });
+}
+
+function updateSortControls() {
+  sortColumn.value = sortField;
+  sortDirectionSelect.value = sortDirection;
+  const fieldLabels = { date: "Ngày", sender: "Người gửi", subject: "Chủ đề" };
+  let valueLabel;
+  if (sortField === "date") valueLabel = sortDirection === "desc" ? "Mới nhất" : "Cũ nhất";
+  else valueLabel = sortDirection === "asc" ? "A–Z" : "Z–A";
+  document.getElementById("sortLabel").textContent = `${fieldLabels[sortField]} · ${valueLabel}`;
+
+  document.querySelectorAll("[data-sort-field]").forEach(button => {
+    const isActive = button.dataset.sortField === sortField;
+    button.classList.toggle("sorted", isActive);
+    button.setAttribute("aria-sort", isActive
+      ? (sortDirection === "asc" ? "ascending" : "descending")
+      : "none");
+    const indicator = button.querySelector(".sort-indicator");
+    if (indicator) indicator.textContent = isActive ? (sortDirection === "asc" ? "↑" : "↓") : "";
+  });
+}
+
+function updatePagination(visible) {
+  const start = visible.length ? currentPage * PAGE_SIZE + 1 : 0;
+  const end = currentPage * PAGE_SIZE + visible.length;
+  const total = resultSizeEstimate ? ` / khoảng ${resultSizeEstimate} thư` : " thư";
+  pageStatus.textContent = `${start}–${end}${total}`;
+  previousPageButton.disabled = currentPage === 0 || gmailLoading;
+  nextPageButton.disabled = !nextPageToken || gmailLoading;
 }
 
 function render() {
@@ -112,7 +156,9 @@ function render() {
       </button>
     `;
 
-    row.querySelector(".row-check").addEventListener("change", event => {
+    const checkbox = row.querySelector(".row-check");
+    checkbox.addEventListener("click", event => event.stopPropagation());
+    checkbox.addEventListener("change", event => {
       event.stopPropagation();
       event.target.checked ? selectedIds.add(email.id) : selectedIds.delete(email.id);
       render();
@@ -131,37 +177,30 @@ function render() {
       showToast(email.starred ? "Đã gắn sao" : "Đã bỏ gắn sao");
     });
     row.addEventListener("click", () => {
-      email.unread = false;
-      saveEmails();
-      if (realGmailMode) {
-        gmailRequest(`/users/me/messages/${email.id}/modify`, {
-          method: "POST",
-          body: JSON.stringify({ removeLabelIds: ["UNREAD"] })
-        }).catch(error => showToast(error.message));
-      }
-      render();
+      openMessage(email);
+    });
+    row.addEventListener("contextmenu", event => {
+      event.preventDefault();
+      openEmailContextMenu(event, email);
     });
     mailList.appendChild(row);
   });
 
-  const unreadCount = emails.filter(email => email.folder === "inbox" && email.unread).length;
-  inboxCount.textContent = unreadCount;
-  inboxCount.style.display = unreadCount ? "grid" : "none";
   updateSelection(visible);
-  updateSummary(visible, unreadCount);
+  updateSummary(visible);
+  updateSortControls();
+  updatePagination(visible);
 }
 
-function updateSummary(visible, unreadCount) {
-  const names = { inbox: "Hộp thư đến", starred: "Gắn sao", sent: "Đã gửi", draft: "Thư nháp", trash: "Thùng rác" };
-  folderTitle.textContent = names[currentFolder];
+function updateSummary(visible) {
+  folderTitle.textContent = currentFolderName;
   if (gmailLoadError) {
     mailSummary.textContent = `Không tải được Gmail: ${gmailLoadError}`;
   } else if (gmailLoading) {
     mailSummary.textContent = "Đang tải thư Gmail...";
-  } else if (currentFolder === "inbox") {
-    mailSummary.textContent = `${unreadCount} thư chưa đọc · ${emails.filter(e => e.folder === "inbox").length} thư`;
   } else {
-    mailSummary.textContent = `${visible.length} thư`;
+    const unread = visible.filter(email => email.unread).length;
+    mailSummary.textContent = `${unread} thư chưa đọc trên trang · khoảng ${resultSizeEstimate} thư`;
   }
 }
 
@@ -171,6 +210,88 @@ function updateProfile(name, email) {
   document.getElementById("accountAvatar").textContent = name && name !== "Chưa đăng nhập"
     ? initials(name)
     : email.slice(0, 2).toUpperCase();
+  if (realGmailMode && email && email !== "Chưa kết nối") {
+    localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify({ name, email }));
+  }
+}
+
+function renderFolderNavigation() {
+  const systemNames = {
+    INBOX: "Hộp thư đến",
+    STARRED: "Gắn sao",
+    SENT: "Đã gửi",
+    DRAFT: "Thư nháp",
+    TRASH: "Thùng rác",
+    SPAM: "Thư rác",
+    IMPORTANT: "Quan trọng",
+    ALL_MAIL: "Tất cả thư",
+    CATEGORY_PERSONAL: "Cá nhân",
+    CATEGORY_SOCIAL: "Mạng xã hội",
+    CATEGORY_PROMOTIONS: "Quảng cáo",
+    CATEGORY_UPDATES: "Nội dung cập nhật",
+    CATEGORY_FORUMS: "Diễn đàn"
+  };
+  const order = Object.keys(systemNames);
+  const iconPaths = {
+    INBOX: "M22 12h-6l-2 3h-4l-2-3H2 M5.5 5.5l-3 6.5v6a2 2 0 0 0 2 2h15a2 2 0 0 0 2-2v-6l-3-6.5",
+    STARRED: "m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2L5.8 21 7 14.2l-5-4.9 6.9-1Z",
+    SENT: "m22 2-7 20-4-9-9-4Z M22 2 11 13",
+    DRAFT: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z M14 2v6h6",
+    TRASH: "M3 6h18 M8 6V3h8v3 M19 6l-1 15H6L5 6",
+    SPAM: "M12 9v4 M12 17h.01 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+    IMPORTANT: "m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2L5.8 21 7 14.2l-5-4.9 6.9-1Z",
+    ALL_MAIL: "M4 4h16v16H4z M4 8l8 5 8-5",
+    CATEGORY_PERSONAL: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
+    CATEGORY_SOCIAL: "M16 21v-2a4 4 0 0 0-3-3.87 M9 21v-2a4 4 0 0 1 4-4h3 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
+    CATEGORY_PROMOTIONS: "M20.6 13.4 13 21l-10-10V3h8l9.6 9.6a.6.6 0 0 1 0 .8Z M7 7h.01",
+    CATEGORY_UPDATES: "M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h5",
+    CATEGORY_FORUMS: "M21 15a4 4 0 0 1-4 4H7l-4 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"
+  };
+  const system = gmailLabels
+    .filter(label => label.type === "system" && systemNames[label.id])
+    .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const custom = gmailLabels.filter(label => label.type === "user");
+  mailNav.replaceChildren();
+  userLabels.replaceChildren();
+
+  system.forEach(label => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `nav-item ${currentFolder === label.id ? "active" : ""}`;
+    button.dataset.folder = label.id;
+    button.dataset.folderName = systemNames[label.id];
+    const labelText = document.createElement("span");
+    labelText.className = "nav-label";
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", iconPaths[label.id]);
+    icon.appendChild(path);
+    labelText.append(icon, document.createTextNode(systemNames[label.id]));
+    button.appendChild(labelText);
+    if (label.messagesUnread) {
+      const count = document.createElement("span");
+      count.className = "nav-count";
+      count.textContent = label.messagesUnread;
+      button.appendChild(count);
+    }
+    mailNav.appendChild(button);
+  });
+
+  custom.forEach((label, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `label-item ${currentFolder === label.id ? "active" : ""}`;
+    button.dataset.folder = label.id;
+    button.dataset.folderName = label.name;
+    const dot = document.createElement("span");
+    dot.className = `label-dot label-color-${index % 3}`;
+    const text = document.createElement("span");
+    text.textContent = label.name;
+    button.append(dot, text);
+    userLabels.appendChild(button);
+  });
+  userLabelSection.hidden = custom.length === 0;
 }
 
 function updateSelection(visible) {
@@ -236,6 +357,7 @@ function mapGmailMessage(message) {
     date: new Date(Number(message.internalDate)).toISOString(),
     unread: labels.includes("UNREAD"),
     starred: labels.includes("STARRED"),
+    important: labels.includes("IMPORTANT"),
     folder,
     label: labels.includes("IMPORTANT") ? "Quan trọng" : "Công việc",
     color: "#5a67d8",
@@ -243,32 +365,208 @@ function mapGmailMessage(message) {
   };
 }
 
-function getGmailQuery() {
-  const parts = [];
-  if (currentFolder === "trash") parts.push("in:trash");
-  else if (currentFolder === "starred") parts.push("is:starred");
-  else if (currentFolder === "sent") parts.push("in:sent");
-  else if (currentFolder === "draft") parts.push("in:draft");
-  else parts.push("in:inbox");
-  if (searchQuery) parts.push(searchQuery);
-  return parts.join(" ");
+function decodeBase64Url(value) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+  return new TextDecoder("utf-8").decode(bytes);
 }
 
-async function loadGmailEmails() {
+function extractMessageBody(payload) {
+  const plainParts = [];
+  const htmlParts = [];
+  function visit(part) {
+    if (part.mimeType === "text/plain" && part.body?.data) plainParts.push(part.body.data);
+    if (part.mimeType === "text/html" && part.body?.data) htmlParts.push(part.body.data);
+    (part.parts || []).forEach(visit);
+  }
+  visit(payload);
+  if (plainParts.length) return plainParts.map(decodeBase64Url).join("\n\n");
+  if (htmlParts.length) {
+    const html = htmlParts.map(decodeBase64Url).join("\n");
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    parsed.querySelectorAll("script, style").forEach(element => element.remove());
+    return parsed.body.textContent || "";
+  }
+  if (payload.body?.data) return decodeBase64Url(payload.body.data);
+  return "";
+}
+
+async function openMessage(email) {
+  if (!realGmailMode) return;
+  document.getElementById("messageDetailSubject").textContent = email.subject;
+  document.getElementById("messageDetailSender").textContent = email.sender;
+  document.getElementById("messageDetailEmail").textContent = email.email;
+  document.getElementById("messageDetailDate").textContent = new Date(email.date).toLocaleString("vi-VN");
+  messageDetailBody.textContent = "";
+  messageModal.hidden = false;
+  try {
+    const message = await gmailRequest(`/users/me/messages/${email.id}?format=full`);
+    messageDetailBody.textContent = extractMessageBody(message.payload || {}) || message.snippet || "(Thư không có nội dung văn bản)";
+    if (email.unread) {
+      await gmailRequest(`/users/me/messages/${email.id}/modify`, {
+        method: "POST",
+        body: JSON.stringify({ removeLabelIds: ["UNREAD"] })
+      });
+      email.unread = false;
+      saveEmails();
+      render();
+    }
+  } catch (error) {
+    messageDetailBody.textContent = `Không tải được nội dung thư: ${error.message}`;
+    showToast(error.message);
+  }
+}
+
+function addContextLabel(container, label, action) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.labelAction = action;
+  button.dataset.labelId = label.id;
+  button.textContent = label.name;
+  container.appendChild(button);
+}
+
+function openEmailContextMenu(event, email) {
+  contextEmail = email;
+  emailContextMenu.querySelectorAll("details").forEach(submenu => { submenu.open = false; });
+  const readAction = emailContextMenu.querySelector('[data-context-kind="read"]');
+  readAction.dataset.emailAction = email.unread ? "read" : "unread";
+  readAction.textContent = email.unread ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc";
+  const starAction = emailContextMenu.querySelector('[data-context-kind="star"]');
+  starAction.dataset.emailAction = email.starred ? "unstar" : "star";
+  starAction.textContent = email.starred ? "Bỏ dấu sao" : "Gắn dấu sao";
+  const importantAction = emailContextMenu.querySelector('[data-context-kind="important"]');
+  importantAction.dataset.emailAction = email.important ? "unimportant" : "important";
+  importantAction.textContent = email.important ? "Đánh dấu không quan trọng" : "Đánh dấu quan trọng";
+
+  contextLabelMenu.replaceChildren();
+  contextMoveMenu.replaceChildren();
+  gmailLabels.filter(label => label.type === "user").forEach(label => {
+    addContextLabel(contextLabelMenu, label, "label");
+    addContextLabel(contextMoveMenu, label, "move");
+  });
+  const inbox = gmailLabels.find(label => label.id === "INBOX");
+  if (inbox) addContextLabel(contextMoveMenu, { ...inbox, name: "Hộp thư đến" }, "move");
+
+  emailContextMenu.hidden = false;
+  const bounds = emailContextMenu.getBoundingClientRect();
+  emailContextMenu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - bounds.width - 8))}px`;
+  emailContextMenu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - bounds.height - 8))}px`;
+}
+
+async function applyEmailAction(email, action, labelId) {
+  if (action === "open") {
+    emailContextMenu.hidden = true;
+    await openMessage(email);
+    return;
+  }
+  if (action === "trash") {
+    await gmailRequest(`/users/me/messages/${email.id}/trash`, { method: "POST", body: "{}" });
+  } else {
+    const addLabelIds = [];
+    const removeLabelIds = [];
+    if (action === "read") removeLabelIds.push("UNREAD");
+    if (action === "unread") addLabelIds.push("UNREAD");
+    if (action === "star") addLabelIds.push("STARRED");
+    if (action === "unstar") removeLabelIds.push("STARRED");
+    if (action === "important") addLabelIds.push("IMPORTANT");
+    if (action === "unimportant") removeLabelIds.push("IMPORTANT");
+    if (action === "archive") removeLabelIds.push("INBOX");
+    if (action === "spam") {
+      addLabelIds.push("SPAM");
+      removeLabelIds.push("INBOX");
+    }
+    if (action === "label") addLabelIds.push(labelId);
+    if (action === "move") {
+      addLabelIds.push(labelId);
+      if (labelId !== "INBOX") removeLabelIds.push("INBOX");
+    }
+    await gmailRequest(`/users/me/messages/${email.id}/modify`, {
+      method: "POST",
+      body: JSON.stringify({ addLabelIds, removeLabelIds })
+    });
+  }
+
+  emailContextMenu.hidden = true;
+  await Promise.all([loadGmailEmails(), loadGmailLabels()]);
+  showToast("Đã cập nhật thư");
+}
+
+emailContextMenu.addEventListener("click", async event => {
+  const actionButton = event.target.closest("[data-email-action]");
+  const labelButton = event.target.closest("[data-label-action]");
+  try {
+    if (actionButton && contextEmail) {
+      await applyEmailAction(contextEmail, actionButton.dataset.emailAction);
+    } else if (labelButton && contextEmail) {
+      await applyEmailAction(contextEmail, labelButton.dataset.labelAction, labelButton.dataset.labelId);
+    }
+  } catch (error) {
+    emailContextMenu.hidden = true;
+    showToast(error.message);
+  }
+});
+
+document.addEventListener("click", event => {
+  if (!event.target.closest("#emailContextMenu")) emailContextMenu.hidden = true;
+});
+
+function getGmailQuery() {
+  return searchQuery;
+}
+
+function resetPagination() {
+  pageTokens = [null];
+  currentPage = 0;
+  nextPageToken = null;
+  resultSizeEstimate = 0;
+}
+
+async function loadGmailLabels() {
+  const result = await gmailRequest("/users/me/labels");
+  gmailLabels = result.labels || [];
+  localStorage.setItem(LABEL_CACHE_KEY, JSON.stringify(gmailLabels));
+  renderFolderNavigation();
+}
+
+async function loadEmailPage(pageIndex) {
   if (!realGmailMode || !accessToken) return false;
+  currentPage = pageIndex;
+  return loadGmailEmails();
+}
+
+async function loadGmailEmails(preserveOnError = false) {
+  if (!realGmailMode || !accessToken) return false;
+  const previousEmails = emails;
+  const previousNextPageToken = nextPageToken;
+  const previousResultSizeEstimate = resultSizeEstimate;
+  const previousStateMatches = loadedFolder === currentFolder &&
+    loadedQuery === searchQuery && loadedPage === currentPage;
   gmailLoading = true;
   gmailLoadError = "";
+  nextPageToken = null;
   emails = [];
   render();
   try {
-    const params = new URLSearchParams({ maxResults: "40", q: getGmailQuery() });
+    const params = new URLSearchParams({ maxResults: String(PAGE_SIZE) });
+    const query = getGmailQuery();
+    if (query) params.set("q", query);
+    if (currentFolder !== "STARRED") params.set("labelIds", currentFolder);
+    else params.set("q", [query, "is:starred"].filter(Boolean).join(" "));
+    if (pageTokens[currentPage]) params.set("pageToken", pageTokens[currentPage]);
     const [profile, list] = await Promise.all([
       gmailRequest("/users/me/profile"),
       gmailRequest(`/users/me/messages?${params}`)
     ]);
+    resultSizeEstimate = list.resultSizeEstimate || 0;
+    nextPageToken = list.nextPageToken || null;
     const currentName = document.getElementById("profileName").textContent;
+    const currentEmail = document.getElementById("profileEmail").textContent;
     updateProfile(
-      currentName === "Chưa đăng nhập" || currentName === "Đang đăng nhập..."
+      currentName === "Chưa đăng nhập" || currentName === "Đang đăng nhập..." ||
+        currentEmail.toLowerCase() !== profile.emailAddress.toLowerCase()
         ? profile.emailAddress.split("@")[0]
         : currentName,
       profile.emailAddress
@@ -278,13 +576,19 @@ async function loadGmailEmails() {
       gmailRequest(`/users/me/messages/${ref.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`)
     ));
     emails = results.map(mapGmailMessage);
-    saveEmails();
     gmailLoading = false;
+    if (nextPageToken) pageTokens[currentPage + 1] = nextPageToken;
+    loadedFolder = currentFolder;
+    loadedQuery = searchQuery;
+    loadedPage = currentPage;
+    saveEmails();
     render();
     return true;
   } catch (error) {
-    emails = [];
-    saveEmails();
+    const keepPreviousPage = preserveOnError || previousStateMatches;
+    emails = keepPreviousPage ? previousEmails : [];
+    nextPageToken = keepPreviousPage ? previousNextPageToken : null;
+    if (keepPreviousPage) resultSizeEstimate = previousResultSizeEstimate;
     gmailLoading = false;
     gmailLoadError = error.message;
     render();
@@ -293,22 +597,32 @@ async function loadGmailEmails() {
   }
 }
 
-document.querySelectorAll(".nav-item").forEach(button => {
-  button.addEventListener("click", () => {
-    document.querySelectorAll(".nav-item").forEach(item => item.classList.remove("active"));
-    button.classList.add("active");
-    currentFolder = button.dataset.folder;
-    selectedIds.clear();
-    searchInput.value = "";
-    searchQuery = "";
-    render();
-    if (realGmailMode) loadGmailEmails();
-  });
+function selectFolder(button) {
+  currentFolder = button.dataset.folder;
+  currentFolderName = button.dataset.folderName;
+  selectedIds.clear();
+  searchInput.value = "";
+  searchQuery = "";
+  resetPagination();
+  document.querySelectorAll(".nav-item, .label-item").forEach(item => item.classList.remove("active"));
+  button.classList.add("active");
+  renderFolderNavigation();
+  loadGmailEmails();
+}
+
+mailNav.addEventListener("click", event => {
+  const button = event.target.closest("[data-folder]");
+  if (button) selectFolder(button);
+});
+userLabels.addEventListener("click", event => {
+  const button = event.target.closest("[data-folder]");
+  if (button) selectFolder(button);
 });
 
 let searchTimer;
 searchInput.addEventListener("input", event => {
   searchQuery = event.target.value.trim();
+  resetPagination();
   render();
   if (realGmailMode) {
     clearTimeout(searchTimer);
@@ -317,17 +631,43 @@ searchInput.addEventListener("input", event => {
 });
 
 sortButton.addEventListener("click", () => {
-  if (sortMode === "newest") {
-    sortMode = "oldest";
-    sortLabel.textContent = "Cũ nhất";
-  } else if (sortMode === "oldest") {
-    sortMode = "sender";
-    sortLabel.textContent = "Người gửi";
-  } else {
-    sortMode = "newest";
-    sortLabel.textContent = "Mới nhất";
-  }
+  sortMenu.hidden = !sortMenu.hidden;
+  sortButton.setAttribute("aria-expanded", String(!sortMenu.hidden));
+});
+
+function applySort(field, direction) {
+  sortField = field;
+  sortDirection = direction;
   render();
+}
+
+sortColumn.addEventListener("change", () => applySort(sortColumn.value, sortDirectionSelect.value));
+sortDirectionSelect.addEventListener("change", () => applySort(sortColumn.value, sortDirectionSelect.value));
+
+document.querySelectorAll(".column-sort").forEach(button => {
+  button.addEventListener("click", () => {
+    const field = button.dataset.sortField;
+    const direction = field === sortField
+      ? (sortDirection === "asc" ? "desc" : "asc")
+      : (field === "date" ? "desc" : "asc");
+    applySort(field, direction);
+  });
+});
+
+document.addEventListener("click", event => {
+  if (!event.target.closest(".sort-controls")) {
+    sortMenu.hidden = true;
+    sortButton.setAttribute("aria-expanded", "false");
+  }
+});
+
+previousPageButton.addEventListener("click", () => {
+  if (currentPage > 0) loadEmailPage(currentPage - 1);
+});
+nextPageButton.addEventListener("click", () => {
+  if (!nextPageToken) return;
+  pageTokens[currentPage + 1] = nextPageToken;
+  loadEmailPage(currentPage + 1);
 });
 
 selectAll.addEventListener("change", () => {
@@ -418,7 +758,18 @@ document.addEventListener("keydown", event => {
     event.preventDefault();
     searchInput.focus();
   }
-  if (event.key === "Escape") composeModal.hidden = true;
+  if (event.key === "Escape") {
+    composeModal.hidden = true;
+    messageModal.hidden = true;
+    emailContextMenu.hidden = true;
+  }
+});
+
+document.getElementById("closeMessage").addEventListener("click", () => {
+  messageModal.hidden = true;
+});
+messageModal.addEventListener("click", event => {
+  if (event.target === messageModal) messageModal.hidden = true;
 });
 
 async function loadGoogleIdentity(sessionToken) {
@@ -434,6 +785,104 @@ async function loadGoogleIdentity(sessionToken) {
   return identity;
 }
 
+function showAuthenticatedApp() {
+  authScreen.hidden = true;
+  appShell.hidden = false;
+  authError.textContent = "";
+  const connectButton = document.getElementById("connectButton");
+  connectButton.textContent = "Đăng xuất";
+  connectButton.classList.add("connected");
+}
+
+function showLoginScreen(message = "") {
+  authScreen.hidden = false;
+  appShell.hidden = true;
+  authError.textContent = message;
+}
+
+function restoreSavedSession() {
+  const savedSession = localStorage.getItem(SESSION_KEY);
+  if (!savedSession) return;
+  try {
+    const session = JSON.parse(savedSession);
+    if (!session.accessToken) throw new Error("Phiên đăng nhập được lưu không hợp lệ");
+    const emailCache = JSON.parse(localStorage.getItem(EMAIL_CACHE_KEY) || "null");
+    const cachedLabels = JSON.parse(localStorage.getItem(LABEL_CACHE_KEY) || "[]");
+    const cachedProfile = JSON.parse(localStorage.getItem(PROFILE_CACHE_KEY) || "null");
+    if (Array.isArray(emailCache)) {
+      emails = emailCache;
+    } else if (emailCache && Array.isArray(emailCache.emails)) {
+      emails = emailCache.emails;
+      currentFolder = emailCache.folder || "INBOX";
+      currentFolderName = emailCache.folderName || "Hộp thư đến";
+      searchQuery = emailCache.query || "";
+      searchInput.value = searchQuery;
+      currentPage = Math.max(0, Number(emailCache.page) || 0);
+      pageTokens = Array.isArray(emailCache.pageTokens) ? emailCache.pageTokens : [null];
+      nextPageToken = emailCache.nextPageToken || null;
+      resultSizeEstimate = Number(emailCache.resultSizeEstimate) || 0;
+      loadedFolder = currentFolder;
+      loadedQuery = searchQuery;
+      loadedPage = currentPage;
+    }
+    gmailLabels = Array.isArray(cachedLabels) ? cachedLabels : [];
+    if (cachedProfile?.name && cachedProfile?.email) {
+      updateProfile(cachedProfile.name, cachedProfile.email);
+    }
+
+    accessToken = session.accessToken;
+    sessionExpiresAt = Number(session.expiresAt) || 0;
+    if (sessionExpiresAt <= Date.now() + 30000) {
+      accessToken = null;
+      restoreTokenOnReady = true;
+      return;
+    }
+
+    realGmailMode = true;
+    showAuthenticatedApp();
+    renderFolderNavigation();
+    render();
+    const restoredToken = accessToken;
+    loadGmailEmails(true);
+    loadGmailLabels().catch(error => showToast(error.message));
+    loadGoogleIdentity(restoredToken).catch(error => showToast(error.message));
+  } catch (error) {
+    console.error("Không thể khôi phục phiên Mailhub:", error);
+    localStorage.removeItem(SESSION_KEY);
+    showLoginScreen("Không thể khôi phục phiên. Vui lòng đăng nhập lại.");
+  }
+}
+
+function clearSavedSession() {
+  [SESSION_KEY, EMAIL_CACHE_KEY, LABEL_CACHE_KEY, PROFILE_CACHE_KEY].forEach(key => localStorage.removeItem(key));
+}
+
+function logout() {
+  const token = accessToken;
+  accessToken = null;
+  sessionExpiresAt = 0;
+  restoreTokenOnReady = false;
+  realGmailMode = false;
+  gmailLoading = false;
+  gmailLoadError = "";
+  emails = [];
+  gmailLabels = [];
+  loadedFolder = null;
+  selectedIds.clear();
+  currentFolder = "INBOX";
+  currentFolderName = "Hộp thư đến";
+  searchInput.value = "";
+  searchQuery = "";
+  resetPagination();
+  clearSavedSession();
+  updateProfile("Chưa đăng nhập", "Chưa kết nối");
+  showLoginScreen();
+  renderFolderNavigation();
+  render();
+  if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
+  showToast("Đã đăng xuất Gmail và xóa dữ liệu đã lưu");
+}
+
 function initializeGmailOAuth() {
   if (!window.google?.accounts?.oauth2) {
     setTimeout(initializeGmailOAuth, 300);
@@ -444,59 +893,74 @@ function initializeGmailOAuth() {
     scope: "openid email profile https://www.googleapis.com/auth/gmail.modify",
     callback: async response => {
       if (response.error) {
+        if (restoreTokenOnReady) {
+          restoreTokenOnReady = false;
+          showLoginScreen("Phiên Gmail đã hết hạn. Vui lòng đăng nhập lại.");
+        }
+        authError.textContent = response.error;
         showToast(response.error);
         return;
       }
+      if (!response.access_token) {
+        showLoginScreen("Google không trả về mã truy cập. Vui lòng thử lại.");
+        return;
+      }
       accessToken = response.access_token;
+      sessionExpiresAt = Date.now() + (Number(response.expires_in) || 3600) * 1000;
+      localStorage.setItem(SESSION_KEY, JSON.stringify({
+        accessToken,
+        expiresAt: sessionExpiresAt
+      }));
       realGmailMode = true;
-      const connectButton = document.getElementById("connectButton");
-      connectButton.textContent = "Đăng xuất";
-      connectButton.classList.add("connected");
-      updateProfile("Đang đăng nhập...", "Đang tải tài khoản...");
+      showAuthenticatedApp();
       const sessionToken = accessToken;
-
-      const [loaded, identity] = await Promise.all([
-        loadGmailEmails(),
-        loadGoogleIdentity(sessionToken).catch(error => {
-          console.error(error);
-          return null;
-        })
-      ]);
+      const previousEmail = document.getElementById("profileEmail").textContent;
+      const identity = await loadGoogleIdentity(sessionToken).catch(error => {
+        console.error(error);
+        return null;
+      });
+      if (identity?.email && previousEmail !== "Chưa kết nối" &&
+          identity.email.toLowerCase() !== previousEmail.toLowerCase()) {
+        emails = [];
+        gmailLabels = [];
+        loadedFolder = null;
+        selectedIds.clear();
+        currentFolder = "INBOX";
+        currentFolderName = "Hộp thư đến";
+        searchInput.value = "";
+        searchQuery = "";
+        resetPagination();
+        localStorage.removeItem(EMAIL_CACHE_KEY);
+        localStorage.removeItem(LABEL_CACHE_KEY);
+        renderFolderNavigation();
+      }
+      const loaded = await loadGmailEmails(restoreTokenOnReady);
+      await loadGmailLabels().catch(error => showToast(error.message));
+      restoreTokenOnReady = false;
       if (accessToken !== sessionToken) return;
-      if (loaded) {
+      if (loaded || identity) {
         showToast(identity ? "Đã đăng nhập Gmail" : "Đã tải thư; không lấy được tên hồ sơ Google");
       }
     }
   });
+  if (restoreTokenOnReady) tokenClient.requestAccessToken({ prompt: "" });
 }
 
-document.getElementById("connectButton").addEventListener("click", () => {
+function requestLogin() {
+  authError.textContent = "";
   if (accessToken) {
-    const token = accessToken;
-    accessToken = null;
-    realGmailMode = false;
-    gmailLoading = false;
-    gmailLoadError = "";
-    emails = [];
-    selectedIds.clear();
-    localStorage.removeItem("mailhub-emails");
-    searchInput.value = "";
-    searchQuery = "";
-    updateProfile("Chưa đăng nhập", "Chưa kết nối");
-    const connectButton = document.getElementById("connectButton");
-    connectButton.textContent = "Đăng nhập Gmail";
-    connectButton.classList.remove("connected");
-    render();
-    google.accounts.oauth2.revoke(token, () => {});
-    showToast("Đã đăng xuất Gmail");
+    logout();
     return;
   }
   if (!tokenClient) {
-    showToast("Đăng nhập Google chưa sẵn sàng. Vui lòng tải lại trang.");
+    authError.textContent = "Đăng nhập Google chưa sẵn sàng. Vui lòng tải lại trang.";
     return;
   }
   tokenClient.requestAccessToken({ prompt: "select_account" });
-});
+}
 
+document.getElementById("connectButton").addEventListener("click", requestLogin);
+document.getElementById("authConnectButton").addEventListener("click", requestLogin);
+restoreSavedSession();
 render();
 initializeGmailOAuth();
