@@ -1,4 +1,5 @@
 const DEFAULT_PAGE_SIZE = 50;
+const GOOGLE_CLIENT_ID = "409941139053-jnts0off9gf3eea50b9cqa9mfi12qnhf.apps.googleusercontent.com";
 let pageSize = DEFAULT_PAGE_SIZE;
 let emails = [];
 let currentFolder = "INBOX";
@@ -1165,7 +1166,7 @@ function initializeGmailOAuth() {
     return;
   }
   tokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: window.MAILHUB_CONFIG.clientId,
+    client_id: GOOGLE_CLIENT_ID,
     scope: "openid email profile https://www.googleapis.com/auth/gmail.modify",
     callback: async response => {
       if (response.error) {
