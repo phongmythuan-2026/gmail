@@ -428,6 +428,81 @@ function addContextLabel(container, label, action) {
   container.appendChild(button);
 }
 
+function captureMailView() {
+  return {
+    folder: currentFolder,
+    query: searchQuery,
+    page: currentPage
+  };
+}
+
+function isMailViewCurrent(view) {
+  return currentFolder === view.folder &&
+    searchQuery === view.query &&
+    currentPage === view.page;
+}
+
+function removeEmailsFromView(ids) {
+  const idSet = new Set(ids);
+  const removed = [];
+  emails = emails.filter((email, index) => {
+    if (!idSet.has(email.id)) return true;
+    removed.push({ email, index });
+    return false;
+  });
+  ids.forEach(id => selectedIds.delete(id));
+  resultSizeEstimate = Math.max(0, resultSizeEstimate - removed.length);
+  saveEmails();
+  render();
+  return removed;
+}
+
+function restoreEmailsToView(removed, view) {
+  if (!removed.length || !isMailViewCurrent(view)) return;
+  const existingIds = new Set(emails.map(email => email.id));
+  const toRestore = removed
+    .filter(entry => !existingIds.has(entry.email.id))
+    .sort((a, b) => a.index - b.index);
+  toRestore.forEach(entry => {
+    emails.splice(Math.min(entry.index, emails.length), 0, entry.email);
+  });
+  resultSizeEstimate += toRestore.length;
+  saveEmails();
+  render();
+}
+
+async function trashMessages(ids) {
+  const view = captureMailView();
+  const removed = removeEmailsFromView(ids);
+  if (!realGmailMode) {
+    showToast("Đã xóa thư khỏi danh sách");
+    return;
+  }
+
+  const permanentlyDelete = view.folder === "TRASH";
+  const results = await Promise.all(ids.map(async id => {
+    try {
+      const path = `/users/me/messages/${id}${permanentlyDelete ? "" : "/trash"}`;
+      await gmailRequest(path, permanentlyDelete
+        ? { method: "DELETE" }
+        : { method: "POST", body: "{}" });
+      return { id, error: null };
+    } catch (error) {
+      return { id, error };
+    }
+  }));
+  const failedIds = new Set(results.filter(result => result.error).map(result => result.id));
+  restoreEmailsToView(removed.filter(entry => failedIds.has(entry.email.id)), view);
+
+  if (failedIds.size) {
+    const firstError = results.find(result => result.error)?.error;
+    showToast(`Không xóa được ${failedIds.size} thư: ${firstError.message}`);
+  } else {
+    showToast(permanentlyDelete ? "Đã xóa thư vĩnh viễn" : "Đã chuyển thư vào thùng rác");
+  }
+  loadGmailLabels().catch(error => console.error("Không thể cập nhật số thư trong nhãn:", error));
+}
+
 function openEmailContextMenu(event, email) {
   contextEmail = email;
   emailContextMenu.querySelectorAll("details").forEach(submenu => { submenu.open = false; });
@@ -463,31 +538,32 @@ async function applyEmailAction(email, action, labelId) {
     return;
   }
   if (action === "trash") {
-    await gmailRequest(`/users/me/messages/${email.id}/trash`, { method: "POST", body: "{}" });
-  } else {
-    const addLabelIds = [];
-    const removeLabelIds = [];
-    if (action === "read") removeLabelIds.push("UNREAD");
-    if (action === "unread") addLabelIds.push("UNREAD");
-    if (action === "star") addLabelIds.push("STARRED");
-    if (action === "unstar") removeLabelIds.push("STARRED");
-    if (action === "important") addLabelIds.push("IMPORTANT");
-    if (action === "unimportant") removeLabelIds.push("IMPORTANT");
-    if (action === "archive") removeLabelIds.push("INBOX");
-    if (action === "spam") {
-      addLabelIds.push("SPAM");
-      removeLabelIds.push("INBOX");
-    }
-    if (action === "label") addLabelIds.push(labelId);
-    if (action === "move") {
-      addLabelIds.push(labelId);
-      if (labelId !== "INBOX") removeLabelIds.push("INBOX");
-    }
-    await gmailRequest(`/users/me/messages/${email.id}/modify`, {
-      method: "POST",
-      body: JSON.stringify({ addLabelIds, removeLabelIds })
-    });
+    emailContextMenu.hidden = true;
+    await trashMessages([email.id]);
+    return;
   }
+  const addLabelIds = [];
+  const removeLabelIds = [];
+  if (action === "read") removeLabelIds.push("UNREAD");
+  if (action === "unread") addLabelIds.push("UNREAD");
+  if (action === "star") addLabelIds.push("STARRED");
+  if (action === "unstar") removeLabelIds.push("STARRED");
+  if (action === "important") addLabelIds.push("IMPORTANT");
+  if (action === "unimportant") removeLabelIds.push("IMPORTANT");
+  if (action === "archive") removeLabelIds.push("INBOX");
+  if (action === "spam") {
+    addLabelIds.push("SPAM");
+    removeLabelIds.push("INBOX");
+  }
+  if (action === "label") addLabelIds.push(labelId);
+  if (action === "move") {
+    addLabelIds.push(labelId);
+    if (labelId !== "INBOX") removeLabelIds.push("INBOX");
+  }
+  await gmailRequest(`/users/me/messages/${email.id}/modify`, {
+    method: "POST",
+    body: JSON.stringify({ addLabelIds, removeLabelIds })
+  });
 
   emailContextMenu.hidden = true;
   await Promise.all([loadGmailEmails(), loadGmailLabels()]);
@@ -676,23 +752,12 @@ selectAll.addEventListener("change", () => {
   render();
 });
 
-document.getElementById("bulkDelete").addEventListener("click", () => {
+document.getElementById("bulkDelete").addEventListener("click", async () => {
   if (!selectedIds.size) {
     showToast("Chọn ít nhất một thư");
     return;
   }
-  emails.forEach(email => {
-    if (selectedIds.has(email.id)) email.folder = "trash";
-  });
-  if (realGmailMode) {
-    Promise.all([...selectedIds].map(id =>
-      gmailRequest(`/users/me/messages/${id}/trash`, { method: "POST", body: "{}" })
-    )).catch(error => showToast(error.message));
-  }
-  selectedIds.clear();
-  saveEmails();
-  render();
-  showToast("Đã chuyển thư vào thùng rác");
+  await trashMessages([...selectedIds]);
 });
 
 document.getElementById("refreshButton").addEventListener("click", () => {
